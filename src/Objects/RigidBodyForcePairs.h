@@ -25,6 +25,7 @@ struct RigidBodyGridPair {
 	int grid_id_u = -1;   ///< type_j's potential grid, or type_i's pmf grid when is_pmf
 	bool is_pmf = false;  ///< true for a density/PMF match (not a true pairwise RB interaction)
 	int update_period = 1; ///< legacy: rigidBodyGridGridPeriod - steps between force evaluations
+	mars_real pair_scale = 1;   ///< densityGridScale x potentialGridScale (or pmfScale)
 };
 
 /**
@@ -122,6 +123,7 @@ class RigidBodyForcePairList {
 					 type_j,
 					 grids1[k1].grid_id,
 					 grids2[k2].grid_id,
+					 grids1[k1].scale * grids2[k2].scale,
 					 is_pmf,
 					 update_period,
 					 grid_format);
@@ -133,6 +135,7 @@ class RigidBodyForcePairList {
 			  int type_j,
 			  int grid_id_rho,
 			  int grid_id_u,
+			  mars_real pair_scale,
 			  bool is_pmf,
 			  int update_period,
 			  const std::function<GridFormat(int)>& grid_format) {
@@ -161,6 +164,7 @@ class RigidBodyForcePairList {
 		pair.grid_id_u = grid_id_u;
 		pair.is_pmf = is_pmf;
 		pair.update_period = update_period;
+		pair.pair_scale = pair_scale;
 		dense_pairs_.push_back(pair);
 	}
 

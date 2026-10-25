@@ -178,7 +178,7 @@ struct HostParticleData {
 		is_active.resize(n);
 		is_dummy.resize(n);
 		colvars_group_id.resize(n);
-		attached_rigid_body_id.resize(n);
+		attached_rigid_body_id.resize(n,-1);
 	}
 
 	void clear() {

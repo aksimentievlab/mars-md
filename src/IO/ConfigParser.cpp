@@ -998,6 +998,19 @@ void ConfigParser::get_elements(const Reader& reader) {
 				}
 			}
 
+			// A stray key ends the block early; rigidBody fields after it would be lost.
+			if (i < params.size() && !is_block_header(params[i].first)) {
+				for (size_t j = i + 1; j < params.size() && !is_block_header(params[j].first); ++j) {
+					if (rigid_body_field_keys.count(params[j].first)) {
+						throw_value_error("rigidBody '%s': '%s' is not a rigidBody key, so '%s' after "
+										  "it would not apply to this body (misspelled key?)",
+										  name.c_str(),
+										  params[i].first.c_str(),
+										  params[j].first.c_str());
+					}
+				}
+			}
+
 			apply_rb_grid_scales("densityGridScale",
 								 pending_density_scale,
 								 rbtype.density_grids,

@@ -30,7 +30,8 @@ struct RBGridWork {
 	InterpolationOrder scheme;
 	idx_t num_blocks;
 	idx_t block_offset;
-	mars_real force_scale = 1.0f; ///< rigidBodyGridGridPeriod N on update steps (legacy impulse)
+	mars_real smd_force_scale = mars_real(1.0); ///< rigidBodyGridGridPeriod N on update steps (legacy impulse)
+	mars_real pair_scale = mars_real(1.0); ///< RigidBodyGridPair::pair_scale (force + energy)
 };
 
 /**
@@ -40,17 +41,17 @@ struct RBGridWork {
  * @param radius  Out: sphere radius (Å), half voxel padding per axis
  */
 HOST DEVICE inline void
-rb_grid_bounding_sphere(const BaseGridView<mars_real>& g, Vector3& center, float& radius) {
-	const Vector3 half(0.5f * static_cast<float>(g.dimensions.x - 1),
-					   0.5f * static_cast<float>(g.dimensions.y - 1),
-					   0.5f * static_cast<float>(g.dimensions.z - 1));
+rb_grid_bounding_sphere(const BaseGridView<mars_real>& g, Vector3& center, mars_real& radius) {
+	const Vector3 half(mars_real(0.5) * static_cast<mars_real>(g.dimensions.x - 1),
+					   mars_real(0.5) * static_cast<mars_real>(g.dimensions.y - 1),
+					   mars_real(0.5) * static_cast<mars_real>(g.dimensions.z - 1));
 	center = g.origin + g.basis.transform(half);
-	radius = 0.5f * (static_cast<float>(g.dimensions.x) *
-						 g.basis.transform(Vector3(1.0f, 0.0f, 0.0f)).length() +
-					 static_cast<float>(g.dimensions.y) *
-						 g.basis.transform(Vector3(0.0f, 1.0f, 0.0f)).length() +
-					 static_cast<float>(g.dimensions.z) *
-						 g.basis.transform(Vector3(0.0f, 0.0f, 1.0f)).length());
+	radius = mars_real(0.5) * (static_cast<mars_real>(g.dimensions.x) *
+								   g.basis.transform(Vector3(1.0, 0.0, 0.0)).length() +
+							   static_cast<mars_real>(g.dimensions.y) *
+								   g.basis.transform(Vector3(0.0, 1.0, 0.0)).length() +
+							   static_cast<mars_real>(g.dimensions.z) *
+								   g.basis.transform(Vector3(0.0, 0.0, 1.0)).length());
 }
 
 /**
@@ -100,11 +101,11 @@ struct RBGridCullKernel {
 		// No cutoff: grids that cannot overlap contribute exactly zero
 		if (!gp.is_pmf) {
 			Vector3 c_rho, c_u;
-			float r_rho, r_u;
+			mars_real r_rho, r_u;
 			rb_grid_bounding_sphere(rho_grid, c_rho, r_rho);
 			rb_grid_bounding_sphere(u_grid, c_u, r_u);
 			const Vector3 dr = (pos_a + R_a * c_rho) - (pos_b + rb.orientation[rb_b] * c_u);
-			const float r_sum = r_rho + r_u;
+			const mars_real r_sum = r_rho + r_u;
 			if (dr.length2() > r_sum * r_sum)
 				return;
 		}
@@ -119,9 +120,16 @@ struct RBGridCullKernel {
 
 		if (gp.is_pmf) {
 			// External field: fixed in the lab frame, no second body.
+			// Image of rb_a whose rho centre is nearest the PMF centre.
+			Vector3 c_rho, c_u;
+			mars_real r_rho, r_u;
+			rb_grid_bounding_sphere(rho_grid, c_rho, r_rho);
+			rb_grid_bounding_sphere(u_grid, c_u, r_u);
+			const Vector3 d = pos_a + R_a * c_rho - c_u;
+			const Vector3 pos_img = pos_a + box.wrap_diff(d) - d;
 			w.basis_u_inv = u_grid.basis_inv;
-			w.origin_offset = (w.rho_shift + pos_a) - u_grid.origin;
-			w.u_shift = Vector3(0.0f);
+			w.origin_offset = (w.rho_shift + pos_img) - u_grid.origin;
+			w.u_shift = Vector3(0,0,0);
 			w.rb_j = -1;
 		} else {
 			const Matrix3 R_b = rb.orientation[rb_b];
@@ -132,7 +140,8 @@ struct RBGridCullKernel {
 		}
 
 		w.num_blocks = (rho_grid.size() + threads_per_block - 1) / threads_per_block;
-		w.force_scale = gp.update_period > 1 ? static_cast<mars_real>(gp.update_period) : 1.0f;
+		w.smd_force_scale = gp.update_period > 1 ? static_cast<mars_real>(gp.update_period) : 1.0f;
+		w.pair_scale = gp.pair_scale;
 
 		const unsigned int slot = atomic_fetch_add(work_count, 1u);
 		if (slot >= static_cast<unsigned int>(capacity)) {
@@ -282,8 +291,9 @@ struct RBGridBatchedForceKernel {
 			}
 
 			if (tid == 0) {
-				force[0] *= w.force_scale; // xyz only; energy .t unscaled
-				torque[0] *= w.force_scale;
+				force[0] *= w.pair_scale * w.smd_force_scale; // xyz only
+				force[0].t *= w.pair_scale;					  // energy: no impulse factor
+				torque[0] *= w.pair_scale * w.smd_force_scale;
 				Vector3 force_i = force[0];
 				if (w.rb_j >= 0)
 					force_i.t *= 0.5f;

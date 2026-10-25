@@ -182,3 +182,18 @@ Two claims above are wrong and should not be reused:
 The 4x Langevin heating was **not** caused by the duplication. Root cause was the
 `int3` stride bug in `remap_particle_indices` (see
 `PatchOperation/ZOrderKernels/dev_notes.md`).
+
+## rigidBody block: stray key strands later fields (2026-10-25)
+
+The rigidBody field loop ends the block at the first key not in
+`rigid_body_field_keys`; the outer loop then skips unknown keys silently. So a
+misspelled key (`potentialScale` for `potentialGridScale`, in
+`Tests/integration/rb-dipole/BrownDyn_2dipole.bd`) dropped itself **and** every
+field after it (`potentialGrid elec uniform.dx`) — the body had no potential
+grid, no error.
+
+Now: after the field loop, if the block ended on a non-header key, scan ahead to
+the next block header; any `rigid_body_field_keys` hit → ValueError naming the
+stray key and the stranded field. A stray key with no rigidBody fields after it
+(e.g. a global key trailing the block) still passes. Particle blocks have the
+same shape and no check yet.

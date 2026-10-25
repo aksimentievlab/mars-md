@@ -264,3 +264,20 @@ LOGWARN if any staged particle lies outside [origin, origin+L) on a periodic axi
 and worst overhang. Warning, not error: unwrapped whole-molecule inputs are legit. Orthogonal
 check only. Motivating case: POPC input spanning 122 A run in a 120 A box (PDB CRYST1 = 127) ->
 0.8 A image overlaps -> uncapped r^-12 table -> blow-up -> PMF kernel illegal address.
+
+## Langevin transDamping derived from diffusion (2026-10-25)
+`derive_langevin_damping()`, called in `init()` when the particle algorithm is Langevin, before
+DeviceParticleTypes uploads the types.
+- Motivating case: `Tests/integration/rb-dipole` (arbd BD config, `diffusion 1`, no mass, no
+  transDamping). MARS defaults to Langevin (arbd defaults to "Brown"); trans_damping stayed 0 ->
+  BAOAB c = exp(0) = 1, noise 0 -> plain velocity Verlet, m = 1 amu, dt = 20 fs -> unstable;
+  KE 2.5e5 -> 2e6 kT instead of ~15 kT.
+- Rule: a type with all-zero trans_damping gets gamma_i = kT / (m D_i), per axis. Explicit
+  transDamping always wins. Non-positive D or grid temperature (kT = 0) -> ValueError
+  (VelocityVerlet is the way to ask for no thermostat).
+- Units: gamma in 1/ns. kcal/mol -> amu A^2/ns^2 uses FORCE_CONVERSION_FACTOR * velocity_scale
+  = 4.1868e8 (IT calorie), the same factor BAOAB's B/A/O steps imply, so the run's effective
+  D = kT/(m gamma) equals the configured D exactly. langevin_damping_unit (1/4.184e8,
+  thermochemical, RB legacy) differs by 0.07% - deliberately not used here.
+- rb-dipole: gamma ~ 2.45e8 /ns, gamma*dt ~ 4.9e3 -> momenta re-thermalized every step
+  (overdamped, BD-like).

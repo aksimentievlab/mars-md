@@ -170,3 +170,10 @@ Nothing in the type system enforces this. When adding a per-particle `DeviceBuff
 `DeviceParticle`, add it to `permute()` in the same edit. A cheap check that the reorder covers a
 new array: count `ReorderDataKernel<T>` launches in an nsys profile — they went 200 -> 300 per run
 here (`id_`, `type_id_`, `attached_rigid_body_id_` x 100 reorders).
+
+## RigidBodyGridPair::pair_scale (2026-10-25)
+
+`pair_scale` = density term's `GridTerm.scale` × potential (or pmf) term's scale,
+set in `match_and_emit`. Consumed by `RBGridCullKernel` →
+`RBGridWork::pair_scale`; see `Interactions/Nonbonded/dev_notes.md`
+("Grid-grid pair_scale") for why it was missing.

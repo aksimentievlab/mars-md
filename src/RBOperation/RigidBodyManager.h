@@ -506,7 +506,8 @@ class RigidBodyManager {
 										particle_grid_blocks_per_candidate_,
 										particle_grid_threads_per_block_,
 										particle_grid_type_mask_.data(),
-										particle_grid_num_particle_types_};
+										particle_grid_num_particle_types_,
+										box_};
 		const idx_t total_blocks =
 			particle_grid_num_candidates_ * particle_grid_blocks_per_candidate_;
 		KernelConfig force_config;

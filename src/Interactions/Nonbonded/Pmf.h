@@ -7,8 +7,9 @@ namespace MARS {
 
 namespace pmf_detail {
 
-HOST DEVICE inline GridSample<mars_real>
-sample_pmf_grid(const BaseGridView<mars_real>& grid, const Vector3& pos, InterpolationOrder scheme) {
+HOST DEVICE inline GridSample<mars_real> sample_pmf_grid(const BaseGridView<mars_real>& grid,
+														 const Vector3& pos,
+														 InterpolationOrder scheme) {
 	if (scheme == InterpolationOrder::Linear) {
 		return sample_grid_linear(grid.data,
 								  pos,
@@ -27,10 +28,9 @@ sample_pmf_grid(const BaseGridView<mars_real>& grid, const Vector3& pos, Interpo
 							 grid.boundary_condition);
 }
 
-HOST DEVICE inline float
-sample_force_grid_value(const BaseGridView<mars_real>& grid,
-						const Vector3& pos,
-						InterpolationOrder scheme) {
+HOST DEVICE inline float sample_force_grid_value(const BaseGridView<mars_real>& grid,
+												 const Vector3& pos,
+												 InterpolationOrder scheme) {
 	if (scheme == InterpolationOrder::Linear) {
 		return interpolate_grid_point(grid.data,
 									  pos,
@@ -124,7 +124,7 @@ compute_position_dependent_force(const Vector3& pos,
 }
 
 struct ComputePMFKernel {
-	Vector3 electric_field{0.0f, 0.0f, 0.0f};
+	Vector3 electric_field;
 	InterpolationOrder scheme = InterpolationOrder::Linear;
 	bool get_energy = false;
 
@@ -141,17 +141,17 @@ struct ComputePMFKernel {
 		const int type_id = particles.type_id[idx];
 		const Vector3 pos = particles.pos[idx];
 		const Vector3 force = compute_position_dependent_force(pos,
-															 type_id,
-															 types,
-															 grid_configs,
-															 electric_field,
-															 scheme,
-															 get_energy);
+															   type_id,
+															   types,
+															   grid_configs,
+															   electric_field,
+															   scheme,
+															   get_energy);
 		particles.ForceEnergy[idx].accumulate(force);
 	}
 };
 
-} 
+} // namespace MARS
 
 #ifdef USE_CUDA
 #include "Backend/CUDA/KernelHelper.cuh"

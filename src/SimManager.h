@@ -265,6 +265,11 @@ class SimManager {
 	 */
 	void generate_initial_momentum(const Vector3& v_com);
 
+	/** @brief Fills unset Langevin trans_damping from diffusion: gamma = kT / (m D).
+	 * @throws ValueError if unset and D is non-positive or temperature is a grid.
+	 */
+	void derive_langevin_damping();
+
 	/** @brief Writes final position and momentum restart files.
 	 */
 	void write_final_restart();

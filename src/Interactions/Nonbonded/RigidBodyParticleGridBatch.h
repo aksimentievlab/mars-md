@@ -1,6 +1,7 @@
 #pragma once
 #include "Objects/DeviceParticle.h"
 #include "Objects/DeviceRigidBody.h"
+#include "System/PeriodicBox.h"
 #include "Types/BaseGridDevice.h"
 
 namespace MARS {
@@ -61,6 +62,7 @@ struct RBParticleGridBuildKernel {
  * gridDim.x == num_candidates * blocks_per_candidate.
  * Particle gets force + half the energy; RB gets force/torque + the other half in force.t.
  * Only particle types whose rigidBodyPotential names the grid's key take part.
+ * A body's own attached particles are skipped; others use their minimum image about the body.
  * RB torque is about the body position (shifted from the grid origin).
  */
 struct RBParticleGridForceKernel {
@@ -74,6 +76,7 @@ struct RBParticleGridForceKernel {
 	/// [candidate][particle type] -> 1 if that type samples the candidate's grid.
 	const uint8_t* __restrict__ type_mask;
 	idx_t num_particle_types;
+	PeriodicBox box{}; ///< Minimum image about the body; default = open (no wrap)
 
 	template<typename WorkItemT>
 	KERNEL_FUNC void operator()(size_t, WorkItemT& item) const {
@@ -87,14 +90,15 @@ struct RBParticleGridForceKernel {
 		const RBParticleGridWork w = work[item_idx];
 		const BaseGridView<mars_real> grid = grid_views[w.grid_id];
 		const uint8_t* mask = type_mask + item_idx * num_particle_types;
+		const Vector3 rb_pos = w.origin_lab - w.grid_shift;
 
 		Vector3 f_acc(0.0f);
 		Vector3 t_acc(0.0f);
 		const idx_t stride = block_size * blocks_per_candidate;
 		for (idx_t p = slice * block_size + tid; p < num_particles; p += stride) {
-			if (!mask[particles.type_id[p]])
+			if (!mask[particles.type_id[p]] || particles.attached_rigid_body_id[p] == w.rb_id)
 				continue;
-			const Vector3 pos = particles.pos[p];
+			const Vector3 pos = rb_pos + box.wrap_diff(particles.pos[p] - rb_pos);
 			const Vector3 local = w.basis_inv.transform(pos - w.origin_lab);
 			const Matrix3 identity(1.0f);
 			const GridSample<mars_real> sample = (w.scheme == InterpolationOrder::Linear)

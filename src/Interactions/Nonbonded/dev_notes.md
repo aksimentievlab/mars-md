@@ -359,7 +359,35 @@ any reduction that wants energy must add `.t` explicitly.
   body-relative, so the force kernel and the reaction-torque transfer are
   unchanged. Valid while the pair's two grid extents < half box.
 - `box` is the last aggregate member, default `PeriodicBox{}` = open → tests
-  that omit it keep the old unwrapped behaviour. PMF terms are not wrapped.
+  that omit it keep the old unwrapped behaviour.
+
+## RB grid PBC + attached-particle fixes (2026-10-25)
+
+Correctness gaps found comparing against arbd (`arbd_chris`).
+
+- **PMF image (RBGridCullKernel).** Was: PMF terms unwrapped — an RB that
+  diffused out of the primary cell read zero (Dirichlet) from the PMF. Now:
+  `d = pos_a + R_a·c_rho − c_u` (rho centre vs PMF centre, both from
+  `rb_grid_bounding_sphere`), `pos_img = pos_a + box.wrap_diff(d) − d`. Pure
+  translation, so `rho_shift` and the torque are unchanged. One image per pair;
+  arbd wraps per voxel (`GridPositionTransformer`, about box origin 0 since its
+  `getCenter2` returns 0 for PMFs). Same < half-box limit as the RB-RB path.
+- **Particle image (RBParticleGridForceKernel).** Was: `pos` used raw — a
+  particle across a periodic face from the RB missed its grid. Now
+  `pos = rb_pos + box.wrap_diff(pos − rb_pos)`, `rb_pos = origin_lab −
+  grid_shift`; matches arbd `computePartGridForce`. Wrapped `pos` also feeds
+  the torque arm, so force and torque stay consistent. `box` is the last
+  aggregate member (default open), passed as `box_` by RigidBodyManager.
+- **Self-exclusion.** Skip `p` when `attached_rigid_body_id[p] == w.rb_id`;
+  matches arbd `createPartlist` skipping `[attached_particle_start, end)`.
+  Needs `HostParticleData::resize` to fill −1 (was 0 → every resized particle
+  looked attached to RB 0).
+- **Call order (SimManager).** `reduce_attached_particle_forces` now runs after
+  `compute_particle_rb_forces`. Was before → an attached particle's force from
+  *another* body's potential grid never reached its own body (integrators skip
+  attached particles). arbd order: grid-particle kernels → attached readback →
+  `apply_attached_particle_forces`. Overlap with the grid-grid kernel is safe:
+  both write `rb.force/torque` via `atomic_add`.
 
 # Pmf.h — particle PMF energy (2026-10-10)
 
@@ -373,3 +401,17 @@ Particle PMF energy never reached `energy.dat`: `launch_PMF` built
 - Uniform E-field force has no energy term (−qE·x is not defined under PBC).
 
 Full energy to the particle: an external field has no partner to split with.
+
+## Grid-grid pair_scale (2026-10-25)
+
+- Was: `densityGridScale` / `potentialGridScale` / `pmfScale` were parsed into
+  `GridTerm.scale` but never reached grid-grid forces — `RigidBodyGridPair`
+  and `RBGridWork` had no scale. Only particle-RB (`cand_scale`) used it.
+  arbd bakes the scale into the grid at load (`GridKey(filename, scale)`,
+  RigidBodyController.cu), so scaled RB runs disagreed with arbd.
+- Now: `RigidBodyGridPair::pair_scale = rho term scale × u term scale`
+  (RigidBodyForcePairList::match_and_emit) → `RBGridWork::pair_scale` (cull) →
+  force kernel multiplies force + torque by `pair_scale × smd_force_scale`
+  and energy `.t` by `pair_scale` only (no impulse factor; `*=` is xyz-only).
+- Product is exact: E = Σ (s_ρ ρ)(s_u u) = s_ρ s_u Σ ρ u, same for −∇.
+- Phase-1 `ComputeGridGridForceKernel` (tests only) has no scale.

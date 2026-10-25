@@ -94,6 +94,10 @@ void SimManager::init() {
 	sys_.build_name_to_id_maps();
 	LOGINFO("SimManager: Name to ID maps built");
 
+	if (sys_.get_particle_algorithm() == IntegratorType::Langevin) {
+		derive_langevin_damping();
+	}
+
 	if (!pending_initial_particles_.empty()) {
 		std::unordered_map<int, int> uid_to_index;
 		for (size_t i = 0; i < pending_initial_particles_.size(); ++i) {
@@ -137,7 +141,9 @@ void SimManager::init() {
 		size_t n_outside = 0;
 		mars_real max_overhang = 0;
 		for (const auto& p : pending_initial_particles_) {
-			const mars_real rel[3] = {p.position.x - lo.x, p.position.y - lo.y, p.position.z - lo.z};
+			const mars_real rel[3] = {p.position.x - lo.x,
+									  p.position.y - lo.y,
+									  p.position.z - lo.z};
 			bool outside = false;
 			for (int a = 0; a < 3; ++a) {
 				if (!box.is_periodic(a))
@@ -151,18 +157,19 @@ void SimManager::init() {
 			n_outside += outside;
 		}
 		if (n_outside > 0) {
-			LOGWARN("SimManager: {} of {} particles start outside the periodic box (origin "
-					"({:.2f}, {:.2f}, {:.2f}), size ({:.2f}, {:.2f}, {:.2f}); worst overhang "
-					"{:.3f} A). Wrapped, they may overlap periodic images. Check systemSize/origin.",
-					n_outside,
-					pending_initial_particles_.size(),
-					lo.x,
-					lo.y,
-					lo.z,
-					len.x,
-					len.y,
-					len.z,
-					max_overhang);
+			LOGWARN(
+				"SimManager: {} of {} particles start outside the periodic box (origin "
+				"({:.2f}, {:.2f}, {:.2f}), size ({:.2f}, {:.2f}, {:.2f}); worst overhang "
+				"{:.3f} A). Wrapped, they may overlap periodic images. Check systemSize/origin.",
+				n_outside,
+				pending_initial_particles_.size(),
+				lo.x,
+				lo.y,
+				lo.z,
+				len.x,
+				len.y,
+				len.z,
+				max_overhang);
 		}
 
 		sys_state_.set_init_particle_data(pending_initial_particles_);
@@ -461,19 +468,8 @@ void SimManager::execute_force_calculation(size_t step) {
 	}
 
 	if (rigid_body_manager_) {
-		if (rigid_body_manager_->has_attached_particles()) {
-			auto& patches = patch_mgr->get_patches();
-			if (!patches.empty()) {
-				rigid_body_manager_
-					->reduce_attached_particle_forces(
-						std::as_const(patches.front()->get_particles()).view())
-					.wait();
-			}
-		}
-
 		rigid_body_manager_->set_periodic_box(sys_.get_boundary_conditions());
-		Event grid_evt =
-			rigid_body_manager_->compute_grid_grid_forces(grid_manager, 0, step);
+		Event grid_evt = rigid_body_manager_->compute_grid_grid_forces(grid_manager, 0, step);
 
 		auto& patches = patch_mgr->get_patches();
 		if (!patches.empty()) {
@@ -482,6 +478,12 @@ void SimManager::execute_force_calculation(size_t step) {
 				0,
 				patches.front()->get_particles().view());
 			particle_rb_evt.wait();
+			if (rigid_body_manager_->has_attached_particles()) {
+				rigid_body_manager_
+					->reduce_attached_particle_forces(
+						std::as_const(patches.front()->get_particles()).view())
+					.wait();
+			}
 		}
 		grid_evt.wait();
 
@@ -1024,6 +1026,41 @@ void SimManager::generate_initial_momentum(const Vector3& v_com) {
 	LOGINFO("SimManager: Generated Maxwell-Boltzmann momenta for {} particles at kT={}",
 			num_particles,
 			kT);
+}
+
+void SimManager::derive_langevin_damping() {
+	const mars_real kT = sys_.get_temperature_struct().kT;
+	// kcal/mol -> amu A^2/ns^2 in BAOAB's units (FORCE_CONVERSION_FACTOR is per 1e4 amu A/ns)
+	const mars_real energy_to_internal = constants::FORCE_CONVERSION_FACTOR * constants::velocity_scale;
+
+	for (auto& type : sys_.get_particle_types()) {
+		const Vector3& g = type.trans_damping;
+		if (g.x != mars_real(0) || g.y != mars_real(0) || g.z != mars_real(0)) {
+			continue; // transDamping given explicitly
+		}
+		const Vector3& D = type.diffusion;
+		if (kT <= mars_real(0) || D.x <= mars_real(0) || D.y <= mars_real(0) ||
+			D.z <= mars_real(0)) {
+			throw Exception(ExceptionType::ValueError,
+							SourceLocation(),
+							"SimManager: Langevin type '{}' needs transDamping, or a positive "
+							"diffusion with a scalar temperature to derive it (D = {}, {}, {}; "
+							"kT = {}). Use VelocityVerlet for unthermostatted dynamics.",
+							type.name,
+							D.x,
+							D.y,
+							D.z,
+							kT);
+		}
+		const mars_real scale = kT * energy_to_internal / type.mass;
+		type.trans_damping = Vector3(scale / D.x, scale / D.y, scale / D.z);
+		LOGINFO("SimManager: Langevin type '{}' transDamping derived from diffusion: {}, {}, {} "
+				"(1/ns)",
+				type.name,
+				type.trans_damping.x,
+				type.trans_damping.y,
+				type.trans_damping.z);
+	}
 }
 
 //================================================================================

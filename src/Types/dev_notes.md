@@ -177,4 +177,7 @@ before `static_cast<int>(floor(...))`. Periodic axes wrap first (float floor, no
 - **Margin.** Cubic stencil spans home-1..home+2. At g = -3 or n+2 every tap is outside, so
   Dirichlet (0) and Neumann (edge) give the same sample as any farther g. Inside the band
   nothing changes. NaN fails `g > lo` -> low edge.
+- **Bounds.** Interior is g in [0, n-1] (non-periodic). -3 is tight (at -2 cubic tap home+2 = 0
+  is inside). Tight high edge is n+1; n+2 kept on purpose as one cell of slack. Harmless: taps
+  are already all outside there.
 - **Not done.** NanoGridDevice.h (lines ~161, ~237) has the same cast pattern on sparse grids.
