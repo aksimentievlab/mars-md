@@ -166,3 +166,15 @@ default `Linear`. The 0/1 vs 1/3 split is gone; int literals no longer compile.
 Tests that passed `1` (meaning cubic) now pass `InterpolationOrder::Cubic`.
 
 Verified 2026-10-06: full build + mars_unit_tests pass in build/tbgl-icpx-sycl-release after InterpolationOrder refactor.
+
+## Grid sampler int-cast guard (2026-10-24)
+`to_grid_coords` / `fold_grid_coord` (BaseGridDevice.h) fold grid-index coords into [-3, n+2]
+before `static_cast<int>(floor(...))`. Periodic axes wrap first (float floor, no int).
+- **Why.** Out-of-range float->int is UB; under icpx SYCL it is LLVM poison, so the
+  `map_grid_index` bounds check can be folded away. A blown-up POPC run (positions ~8e15 A)
+  read ~23 GB below any allocation in ComputePMFKernel (compute-sanitizer). nvcc 0925 build
+  happened not to fault.
+- **Margin.** Cubic stencil spans home-1..home+2. At g = -3 or n+2 every tap is outside, so
+  Dirichlet (0) and Neumann (edge) give the same sample as any farther g. Inside the band
+  nothing changes. NaN fails `g > lo` -> low edge.
+- **Not done.** NanoGridDevice.h (lines ~161, ~237) has the same cast pattern on sparse grids.

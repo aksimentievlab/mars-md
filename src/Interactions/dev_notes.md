@@ -144,3 +144,8 @@ different directories are different potentials. The bonded loaders still key by 
 for `BondConfigReader`'s bidirectional-bond dedup: when a duplicate pair carries a
 conflicting potential, the latest definition replaces the stored one (see
 `src/IO/dev_notes.md`).
+
+## TabulatedPotential non-periodic end check before int cast (2026-10-24)
+`!(w < size-1)` is tested in float before `static_cast<int>(floorf(w))`. Same return as the old
+`home >= size-1` branch, but avoids int overflow UB for garbage distances, and NaN takes it too.
+Old int check left in place (now unreachable for non-periodic).

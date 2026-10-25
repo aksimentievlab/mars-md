@@ -130,6 +130,41 @@ void SimManager::init() {
 			}
 		}
 
+		const PeriodicBox& box = sys_.get_boundary_conditions();
+		const Vector3& lo = box.get_origin();
+		const Vector3& len = box.get_box_size();
+		const mars_real box_len[3] = {len.x, len.y, len.z};
+		size_t n_outside = 0;
+		mars_real max_overhang = 0;
+		for (const auto& p : pending_initial_particles_) {
+			const mars_real rel[3] = {p.position.x - lo.x, p.position.y - lo.y, p.position.z - lo.z};
+			bool outside = false;
+			for (int a = 0; a < 3; ++a) {
+				if (!box.is_periodic(a))
+					continue;
+				const mars_real over = std::max(-rel[a], rel[a] - box_len[a]);
+				if (over > 0) {
+					outside = true;
+					max_overhang = std::max(max_overhang, over);
+				}
+			}
+			n_outside += outside;
+		}
+		if (n_outside > 0) {
+			LOGWARN("SimManager: {} of {} particles start outside the periodic box (origin "
+					"({:.2f}, {:.2f}, {:.2f}), size ({:.2f}, {:.2f}, {:.2f}); worst overhang "
+					"{:.3f} A). Wrapped, they may overlap periodic images. Check systemSize/origin.",
+					n_outside,
+					pending_initial_particles_.size(),
+					lo.x,
+					lo.y,
+					lo.z,
+					len.x,
+					len.y,
+					len.z,
+					max_overhang);
+		}
+
 		sys_state_.set_init_particle_data(pending_initial_particles_);
 		LOGINFO("SimManager: Loaded {} initial particles into system state",
 				pending_initial_particles_.size());
@@ -436,11 +471,9 @@ void SimManager::execute_force_calculation(size_t step) {
 			}
 		}
 
+		rigid_body_manager_->set_periodic_box(sys_.get_boundary_conditions());
 		Event grid_evt =
-			rigid_body_manager_->compute_grid_grid_forces(grid_manager,
-														  0,
-														  step,
-														  static_cast<float>(sys_.get_cutoff()));
+			rigid_body_manager_->compute_grid_grid_forces(grid_manager, 0, step);
 
 		auto& patches = patch_mgr->get_patches();
 		if (!patches.empty()) {

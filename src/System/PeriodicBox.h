@@ -446,14 +446,14 @@ class PeriodicBox {
 		if (l <= mars_real(0.0))
 			return x;
 		const mars_real rel = x - o;
-		int image = int(math::floor(rel * (mars_real(1.0) / l)));
+		const mars_real image = math::floor(rel * (mars_real(1.0) / l));
 		return x - image * l;
 	}
 
 	HOST DEVICE static inline mars_real wrap_diff_scalar(mars_real x, mars_real l) {
 		if (l <= mars_real(0.0))
 			return x;
-		int image = int(math::floor(x * (mars_real(1.0) / l)));
+		const mars_real image = math::floor(x * (mars_real(1.0) / l));
 		x -= image * l;
 		if (x >= mars_real(0.5) * l)
 			x -= l;

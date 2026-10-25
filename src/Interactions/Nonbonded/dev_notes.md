@@ -123,6 +123,23 @@ index space to the lab frame via `basis_u_inv^T`, matching legacy's
 Torque is about `rho`'s own origin (`r_pos` is the offset from `origin_rho`), in
 the lab frame.
 
+## Empty-voxel early return (2026-10-13)
+
+`r_val` is read first; `r_val == 0` returns zero force/energy/torque before the
+index→lab transform and the u interpolation (8 loads linear, 64 cubic). Was:
+interpolate, then multiply by `r_val` — empty voxels cost the same as full ones.
+
+- Density grids are sparse: vdw0 den 21–24% nonzero, charge 11–15% (cytoplasm
+  set, 2 Å). Nonzeros form one compact blob, so whole warps in the padding skip;
+  expected ~2–4×, not the full 4–9× (warp divergence at the protein surface).
+- Exact: skipped terms are `0 · u` and `0 · ∇u`. Applies to both the per-pair
+  kernel and RBGridBatchedForceKernel (shared helper).
+- Full gain needs compaction: per-density-grid (index, value) list of nonzeros,
+  loop `k < nnz`, `num_blocks` from `nnz`. Deferred to the RB neighbour-list
+  rework (both change work-item sizing).
+- Wrapping note: origin_offset arrives minimum-image from RBGridCullKernel, so
+  this helper stays unwrapped.
+
 ## Shared memory contract
 
 The caller must set `KernelConfig::shared_memory = 2 * block_size.x *
@@ -219,6 +236,20 @@ any reduction that wants energy must add `.t` explicitly.
   particles and the next nonbonded pass clears the array, and keeping it makes
   the force/energy output honest about what acted on the particle.
 
+## RBParticleGridBuildKernel (RigidBodyParticleGridBatch.h)
+
+- No cull, unlike `RBGridCullKernel`: which (RB, potential-grid) pairs exist
+  doesn't depend on position, only the transform does. So each candidate is
+  exactly one work item, index for index — no atomic counter, capacity, or
+  overflow flag.
+- No broad-phase distance cutoff. The force kernel walks every particle index
+  per candidate but samples only particles whose type passes the
+  `rigidBodyPotential` mask (one byte read per particle; skipped particles
+  cost no sampling or atomics). Selected particles outside the grid are still
+  sampled and read zero (dense grids are zero out of bounds,
+  Types/BaseGridDevice.h), so the result is correct; the wasted samples are a
+  profiling question.
+
 ## RBParticleGridForceKernel (RigidBodyParticleGridBatch.h)
 
 - Particle side: atomic scatter into `ForceEnergy` (Pmf.h packing:
@@ -261,9 +292,16 @@ any reduction that wants energy must add `.t` explicitly.
 
 ## RBGridBatchedForceKernel (RigidBodyGridBatch.h)
 
-- Launch sized to worklist *capacity*; `total_blocks` is device-resident (no
-  host round-trip), blocks past it early-return. See
-  `RigidBodyManager::compute_grid_grid_forces`.
+- Grid-stride over blocks (2026-10-13): launch is `num_groups` groups, each
+  loops `block_id = group_id; block_id < *total_blocks; block_id += num_groups`.
+  `total_blocks` stays device-resident (no host round-trip). Was: one group per
+  worklist-*capacity* block. Capacity is O(N_rb² × rho voxels): 1440 cytoplasm
+  RBs gave ~1e11 work-items → SYCL "range out of integer limits" abort.
+  `num_groups == 0` → step = `n_blocks` → one block per group (old behavior;
+  unit tests rely on it). WorkItem has no group-count API, hence the member.
+- Barriers sit inside the block loop: legal because the trip count depends only
+  on `*total_blocks` (uniform per group). Trailing `barrier()` guards the
+  shared-mem reuse on the next iteration.
 - Each item's rho voxels grid-stride over its `num_blocks`; reuses
   `gridgrid_detail::grid_grid_voxel_force_torque` + Phase-1 block reduction.
 - rb_j (when not an external PMF) = closed-form reaction from rb_i's totals,
@@ -294,6 +332,34 @@ any reduction that wants energy must add `.t` explicitly.
   x/y/z only); there is no torque energy.
 - Values won't match v1 `rb_energy.dat` — v1's grid-grid energy is wrong (see
   GridGridKernels.h section above).
+
+## Grid-grid update period: legacy impulse (2026-10-13)
+
+- `rigidBodyGridGridPeriod` N: cull skips non-update steps (unchanged); on
+  update steps `RBGridWork::force_scale = N` and the force kernel multiplies the
+  reduced force + torque by it before the atomics. Energy `.t` is NOT scaled
+  (`Vector3::operator*=` touches xyz only). Matches legacy
+  `RigidBodyController.cu:932` (`f *= updatePeriod; t *= updatePeriod`).
+- Was: skip without scaling → time-averaged force 1/N of true.
+- Impulse = N× kick every N steps; with BD at large dt keep N small.
+
+## RBGridCullKernel: overlap cull + minimum image (2026-10-13)
+
+- **No distance cutoff.** Old test was centre–centre `|r_a − r_b| > cutoff`
+  with the *particle* cutoff (`sys_.get_cutoff()`, e.g. 40 Å). Proteins ~100 Å
+  wide touch at centre distances 60–100 Å → culled → no excluded volume.
+- Now: keep iff body-frame bounding spheres of rho (rb_a) and u (rb_b) overlap
+  in the lab frame. `rb_grid_bounding_sphere`: centre `origin + basis·(n−1)/2`,
+  radius `Σ_k n_k·|basis col k| / 2` (≥ any corner distance + ½ voxel pad).
+  Conservative: never drops a pair with nonzero overlap; non-overlap is
+  exactly zero anyway (u is 0 outside its grid). `Matrix3::cols` is private →
+  columns via `basis.transform(e_k)`.
+- **Minimum image.** `pos_b = pos_a − box.wrap_diff(pos_a − r_b)`; used in the
+  overlap test and `origin_offset`. All other `RBGridWork` fields are
+  body-relative, so the force kernel and the reaction-torque transfer are
+  unchanged. Valid while the pair's two grid extents < half box.
+- `box` is the last aggregate member, default `PeriodicBox{}` = open → tests
+  that omit it keep the old unwrapped behaviour. PMF terms are not wrapped.
 
 # Pmf.h — particle PMF energy (2026-10-10)
 

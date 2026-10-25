@@ -161,3 +161,8 @@ would turn this class of mistake into a compile error.
 `ConfigParser`'s `periodicity_map` (`allperiodic`/`twodimensional`/`onedimensional`/`open`) is
 declared and never used, so periodicity cannot be set from a config file at all. It defaults to
 all-periodic via `SimSystem::sim_box_`, which is why this system was periodic despite no key.
+
+## wrap_scalar / wrap_diff_scalar image count (2026-10-24)
+Image count is now `mars_real`, not `int`. `int(floor(rel/l))` overflowed past |rel| ~ 2^31 * l
+(2.6e11 A for l = 120) and saturated on GPU, so the wrap stopped wrapping and positions ran to
+1e15+. Float image has no UB; precision past ~1e9 A is lost either way (run is already unphysical).

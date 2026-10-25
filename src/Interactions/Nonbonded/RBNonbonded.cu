@@ -21,6 +21,10 @@ template Event launch_cuda_kernel(const Resource& resource,
 
 template Event launch_cuda_kernel_with_workitem(const Resource& resource,
 												const KernelConfig& config,
+												RBGridPrefixSumKernel kernel_func);
+
+template Event launch_cuda_kernel_with_workitem(const Resource& resource,
+												const KernelConfig& config,
 												RBGridBatchedForceKernel kernel_func);
 // Phase 4.3 batched particle-RB grid dispatch (RigidBodyParticleGridBatch.h):
 // transform build + the batched block-reduction force kernel.

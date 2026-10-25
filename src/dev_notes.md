@@ -258,3 +258,9 @@ Verified 2026-10-06: [restart] (Unit_test/System/RestartContinuation.cpp) and [g
 
 Verified 2026-10-06: full mars_unit_tests suite passes on SYCL (build/tbgl-icpx-sycl-release) incl. firstStep, pairlist first-build, pairlistDistance>=0 check, PMF .t accumulation.
 Verified 2026-10-06: full mars_unit_tests suite also passes on CUDA.
+
+## Input out-of-box warning in SimManager::init (2026-10-24)
+LOGWARN if any staged particle lies outside [origin, origin+L) on a periodic axis; reports count
+and worst overhang. Warning, not error: unwrapped whole-molecule inputs are legit. Orthogonal
+check only. Motivating case: POPC input spanning 122 A run in a 120 A box (PDB CRYST1 = 127) ->
+0.8 A image overlaps -> uncapped r^-12 table -> blow-up -> PMF kernel illegal address.

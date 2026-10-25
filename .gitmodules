@@ -25,3 +25,6 @@
 [submodule "ext/nanobind"]
 	path = extern/nanobind
 	url = https://github.com/wjakob/nanobind
+[submodule "extern/h5md"]
+	path = extern/h5md
+	url = http://git.savannah.gnu.org/r/h5md.git

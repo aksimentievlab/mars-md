@@ -1,10 +1,3 @@
-// RigidBodyParticleGridBatch.h (2026)
-// Phase 4.3 of the rigid-body suite: batched particle-RB grid dispatch.
-// Different loop shape than 4.1's grid-grid batching (RigidBodyGridBatch.h):
-// iterate particles, each sampling one RB potential grid - no pairing
-// constraint (one grid in play), so no format-uniformity check is needed
-// and every particle can, in principle, sample every (RB, potential-grid)
-// candidate.
 #pragma once
 #include "Objects/DeviceParticle.h"
 #include "Objects/DeviceRigidBody.h"
@@ -28,20 +21,8 @@ struct RBParticleGridWork {
 };
 
 /**
- * @brief Recompute per-candidate lab-frame transforms for the static
- *        (rb_id, grid_id) candidate list built once by
- *        RigidBodyManager::prepare_particle_grid_dispatch().
- *
- * Unlike RBGridCullKernel (RigidBodyGridBatch.h), there is no cull here:
- * which (RB, potential-grid) pairs exist doesn't depend on position - "no
- * pairing constraint" (todo.md Phase 4.3) - only the transform does, so
- * every candidate always becomes exactly one work item, index for index; no
- * atomic counter, capacity, or overflow flag needed. Particles outside a
- * grid's support naturally sample as zero (dense grids zero-pad
- * out-of-bounds - Types/BaseGridDevice.h), so looping every particle per
- * candidate is correct without a broad-phase distance cutoff; whether
- * that's fast enough at scale is a Phase 6 profiling question, not a
- * correctness one.
+ * @brief Recompute each candidate's lab-frame transform; one work item per
+ *        candidate, no cull. 
  */
 struct RBParticleGridBuildKernel {
 	ConstRigidBodyView rb;

@@ -217,9 +217,11 @@ class RigidBodyManager {
 			}
 
 			const auto& type_j_instances = instances_by_type[gp.type_j];
+			const bool same_type = gp.type_i == gp.type_j;
 			for (int rb_a : type_i_instances) {
 				for (int rb_b : type_j_instances) {
-					if (rb_a == rb_b)
+					// Same type: unordered pairs only (legacy j = i+1); reaction covers rb_b
+					if (same_type ? rb_b <= rb_a : rb_a == rb_b)
 						continue;
 					candidates.push_back(int2(rb_a, rb_b));
 					candidate_pair_idx.push_back(static_cast<int>(p));
@@ -248,27 +250,27 @@ class RigidBodyManager {
 	}
 
 	/**
+	 * @brief Set the box for RB-RB minimum image (default: open, no wrap).
+	 * @param box Simulation periodic box
+	 */
+	void set_periodic_box(const PeriodicBox& box) { box_ = box; }
+
+	/**
 	 * @brief Batched RB-RB / RB-PMF grid-grid forces+torques (Phase 4.1).
 	 *
 	 * Three kernels back to back on one stream (cull -> prefix sum ->
-	 * batched force), no host sync between them: Kernel B's launch grid is
-	 * sized to the worklist *capacity* (an exact, host-known upper bound -
-	 * see prepare_grid_grid_dispatch), with blocks beyond the real,
-	 * device-computed total_blocks doing a cheap early-return no-op, so
-	 * total_blocks never needs to make a D2H trip back to the host.
+	 * batched force), no host sync between them. Cull keeps pairs whose grid
+	 * bounding spheres overlap (no distance cutoff). Force kernel is grid-stride
+	 * over the device-computed total_blocks with a capped group count.
 	 *
 	 * @param grid_manager Must already have build_device_arrays() called.
 	 * @param grid_resource_idx Must match what prepare_grid_grid_dispatch() used.
 	 * @param step Current simulation step, for per-pair update_period gating.
-	 * @param cutoff RB-RB distance cutoff for the broad-phase cull (not
-	 *        applied to type-PMF terms, which always evaluate - an external
-	 *        field has no "distance" to the body it acts on).
 	 * @param scheme Interpolation order (legacy default: Linear).
 	 */
 	Event compute_grid_grid_forces(const GridManager& grid_manager,
 								   size_t grid_resource_idx,
 								   size_t step,
-								   float cutoff,
 								   InterpolationOrder scheme = InterpolationOrder::Linear) {
 		ensure_initialized();
 		if (!grid_grid_dispatch_ready_) {
@@ -296,35 +298,45 @@ class RigidBodyManager {
 							  device_grid_pairs_.data(),
 							  grid_views,
 							  num_candidates_,
-							  cutoff * cutoff,
 							  step,
 							  grid_grid_threads_per_block_,
 							  scheme,
 							  grid_grid_work_.data(),
 							  grid_grid_work_count_.data(),
 							  num_candidates_,
-							  grid_grid_overflow_.data()};
+							  grid_grid_overflow_.data(),
+							  box_};
 		KernelConfig cull_config = KernelConfig::for_1d(num_candidates_, compute_resource());
 		cull_config.explicit_queue = grid_stream;
 		launch_kernel(compute_resource(), cull_config, cull);
 
+		// One group, default 1D size (validated before kernel sees it)
+		KernelConfig scan_config = KernelConfig::for_1d(1, compute_resource());
+		scan_config.validate_block_size(compute_resource());
+		scan_config.grid_size = {1, 1, 1};
+		scan_config.problem_size = {scan_config.block_size.x, 1, 1};
+		scan_config.shared_memory = scan_config.block_size.x * sizeof(idx_t);
+		scan_config.explicit_queue = grid_stream;
 		RBGridPrefixSumKernel scan{grid_grid_work_.data(),
 								   grid_grid_work_count_.data(),
-								   grid_grid_total_blocks_.data()};
-		KernelConfig scan_config = KernelConfig::for_1d(1, compute_resource());
-		scan_config.explicit_queue = grid_stream;
-		launch_kernel(compute_resource(), scan_config, scan);
+								   grid_grid_total_blocks_.data(),
+								   scan_config.block_size.x};
+		launch_kernel_with_workitem(compute_resource(), scan_config, scan);
 
+		// Cap groups: worst case is O(N_rb^2 * voxels), past SYCL's int range
+		const idx_t num_groups =
+			std::min<idx_t>(std::max<idx_t>(max_total_blocks_, 1), kMaxGridGridGroups);
 		RBGridBatchedForceKernel force{bodies_->view(),
 									   grid_grid_work_.data(),
 									   grid_grid_work_count_.data(),
 									   grid_grid_total_blocks_.data(),
 									   grid_views,
-									   grid_grid_threads_per_block_};
+									   grid_grid_threads_per_block_,
+									   num_groups};
 		KernelConfig force_config;
 		force_config.dim = 1;
 		force_config.block_size = {grid_grid_threads_per_block_, 1, 1};
-		force_config.grid_size = {std::max<idx_t>(max_total_blocks_, 1), 1, 1};
+		force_config.grid_size = {num_groups, 1, 1};
 		force_config.problem_size = {force_config.grid_size.x * force_config.block_size.x, 1, 1};
 		force_config.shared_memory = 2 * grid_grid_threads_per_block_ * sizeof(Vector3);
 		force_config.explicit_queue = grid_stream;
@@ -861,6 +873,8 @@ class RigidBodyManager {
 	idx_t grid_grid_threads_per_block_{128};
 	idx_t num_candidates_{0};
 	idx_t max_total_blocks_{0};
+	static constexpr idx_t kMaxGridGridGroups = idx_t{1} << 16; ///< Force-kernel group cap
+	PeriodicBox box_{};											///< RB-RB minimum-image box
 	DeviceBuffer<RigidBodyGridPair> device_grid_pairs_;
 	DeviceBuffer<int2> candidate_pairs_;
 	DeviceBuffer<int> candidate_pair_idx_;

@@ -250,6 +250,34 @@ HOST DEVICE inline T fetch_grid_value(CONSTANT_PTR(T) __restrict__ grid_values,
 }
 
 /**
+ * @brief Fold one grid-index coordinate into [-3, n+2] before any int cast.
+ * @details Periodic axes wrap first. The margin covers the widest (cubic)
+ *          stencil, so samples are unchanged; NaN maps to the low edge.
+ */
+template<typename T>
+HOST DEVICE inline T fold_grid_coord(T g, idx_t n, int boundary_condition) {
+	const T nf = static_cast<T>(n);
+	if (boundary_condition == static_cast<int>(GridBoundaryCondition::Periodic))
+		g -= math::floor(g / nf) * nf;
+	const T lo = T{-3};
+	const T hi = nf + T{2};
+	return g > lo ? (g < hi ? g : hi) : lo;
+}
+
+/// @brief World position -> folded grid-index coordinates (int-cast safe).
+template<typename T>
+HOST DEVICE inline Vector3_t<T> to_grid_coords(const Vector3_t<T>& world_pos,
+											   const Vector3_t<T>& origin,
+											   const Matrix3_t<T>& basis_inv,
+											   const Vector3_t<idx_t>& dimensions,
+											   int boundary_condition) {
+	const Vector3_t<T> g = basis_inv.transform(world_pos - origin);
+	return Vector3_t<T>(fold_grid_coord(g.x, dimensions.x, boundary_condition),
+						fold_grid_coord(g.y, dimensions.y, boundary_condition),
+						fold_grid_coord(g.z, dimensions.z, boundary_condition));
+}
+
+/**
  * @brief Device-safe interpolation function (CUDA/SYCL compatible)
  */
 template<typename T>
@@ -260,7 +288,8 @@ HOST DEVICE T interpolate_grid_point(CONSTANT_PTR(T) __restrict__ grid_values,
 									 const Vector3_t<idx_t>& dimensions,
 									 int boundary_condition) {
 	// Transform world position to grid coordinates
-	const Vector3_t<T> grid_pos = basis_inv.transform(world_pos - origin);
+	const Vector3_t<T> grid_pos =
+		to_grid_coords(world_pos, origin, basis_inv, dimensions, boundary_condition);
 
 	const idx_t nx = dimensions.x;
 	const idx_t ny = dimensions.y;
@@ -309,7 +338,8 @@ HOST DEVICE T get_value_nearest(CONSTANT_PTR(T) __restrict__ grid_values,
 								const Vector3_t<idx_t>& dimensions,
 								int boundary_condition) {
 	// Transform to grid coordinates
-	const Vector3_t<T> grid_pos = basis_inv.transform(world_pos - origin);
+	const Vector3_t<T> grid_pos =
+		to_grid_coords(world_pos, origin, basis_inv, dimensions, boundary_condition);
 
 	const int ix = static_cast<int>(math::floor(grid_pos.x + T{0.5}));
 	const int iy = static_cast<int>(math::floor(grid_pos.y + T{0.5}));
@@ -331,7 +361,8 @@ HOST DEVICE Vector3_t<T> compute_gradient(CONSTANT_PTR(T) __restrict__ grid_valu
 										  const Matrix3_t<T>& basis_inv,
 										  const Vector3_t<idx_t>& dimensions,
 										  int boundary_condition) {
-	const Vector3_t<T> grid_pos = basis_inv.transform(world_pos - origin);
+	const Vector3_t<T> grid_pos =
+		to_grid_coords(world_pos, origin, basis_inv, dimensions, boundary_condition);
 
 	const int i0 = static_cast<int>(math::floor(grid_pos.x));
 	const int j0 = static_cast<int>(math::floor(grid_pos.y));
@@ -409,7 +440,8 @@ HOST DEVICE GridSample<T> sample_grid_cubic(CONSTANT_PTR(T) __restrict__ grid_va
 											const Matrix3_t<T>& basis_inv,
 											const Vector3_t<idx_t>& dimensions,
 											int boundary_condition) {
-	const Vector3_t<T> grid_pos = basis_inv.transform(world_pos - origin);
+	const Vector3_t<T> grid_pos =
+		to_grid_coords(world_pos, origin, basis_inv, dimensions, boundary_condition);
 
 	const int homeX = static_cast<int>(math::floor(grid_pos.x));
 	const int homeY = static_cast<int>(math::floor(grid_pos.y));

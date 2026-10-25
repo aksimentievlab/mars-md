@@ -32,11 +32,7 @@ namespace gridgrid_detail {
  * unchanged, exactly matching legacy's RigidBodyGrid semantics without
  * duplicating the interpolation math.
  *
- * No periodic wrapping is applied here (legacy's GridPositionTransformer vs.
- * PmfPositionTransformer only differ by a wrapDiff() call) - this matches
- * PmfPositionTransformer's plain `pos + o`. Periodic RB-RB pairs are future
- * work (see arbd2v/plan.md Phase 3+); this function only needs the offset
- * updated to include a wrapDiff() against a PeriodicBox when that lands.
+ * No wrapping here; origin_offset is already minimum-image (RBGridCullKernel).
  */
 HOST DEVICE inline void grid_grid_voxel_force_torque(const BaseGridView<mars_real>& rho,
 													 const BaseGridView<mars_real>& u,
@@ -47,6 +43,13 @@ HOST DEVICE inline void grid_grid_voxel_force_torque(const BaseGridView<mars_rea
 													 InterpolationOrder scheme,
 													 Vector3& force_energy_out,
 													 Vector3& torque_out) {
+	const float r_val = rho.data[r_id];
+	if (r_val == 0.0f) { // empty voxel
+		force_energy_out = Vector3();
+		torque_out = Vector3();
+		return;
+	}
+
 	const idx_t nz = rho.nz();
 	const idx_t ny = rho.ny();
 	const idx_t iz = r_id % nz;
@@ -73,7 +76,6 @@ HOST DEVICE inline void grid_grid_voxel_force_torque(const BaseGridView<mars_rea
 																 u.dimensions,
 																 u.boundary_condition);
 
-	const float r_val = rho.data[r_id];
 	// sample.gradient is raw (∂V/∂x); force = -gradient, then transform from
 	// u's index space to lab frame via basis_u_inv^T, matching legacy's
 	// basisInv.transpose().transform(r_val * fe.f).

@@ -19,6 +19,9 @@ struct TabulatedPotential {
 	DEVICE static inline ScalarForceEnergy compute(mars_real dx, const TabulatedPotential* table) {
 		// Table lookup with linear interpolation
 		mars_real w = (dx - table->start) * table->step_inv;
+		if (!table->is_periodic && !(w < static_cast<mars_real>(table->size - 1))) {
+			return ScalarForceEnergy{Vec2<mars_real>{mars_real(0), table->pot[table->size - 1]}};
+		}
 		int home = static_cast<int>(floorf(w));
 		w = w - home;
 
