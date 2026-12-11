@@ -15,6 +15,7 @@
   <a href=""><img src="https://img.shields.io/badge/C%2B%2B-20-blue.svg" alt="C++20"></a>
   <a href=""><img src="https://img.shields.io/badge/Backend-CUDA%20%7C%20SYCL-orange.svg" alt="Backends"></a>
   <a href=""><img src="https://img.shields.io/badge/Status-Alpha-red.svg" alt="Alpha Status"></a>
+  <a href="https://doi.org/10.5281/zenodo.25074703"><img src="https://zenodo.org/badge/github/1333474820.svg" alt="DOI"></a>
 
 </div>
 
